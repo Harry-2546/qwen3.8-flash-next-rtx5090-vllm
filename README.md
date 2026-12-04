@@ -6,12 +6,18 @@ It is written from running this since late October as the backend of one long-co
 
 ## Speed (2026-12-04)
 
-| Test | Single stream | 8 concurrent |
+Two settings of the same server, differing only in the number of MTP draft tokens (`DRAFTS=3` or `4` in `serve.sh`). Single stream / 8 concurrent, tok/s:
+
+| Test | 3 drafts (default) | 4 drafts |
 |---|---|---|
-| Explanatory text (temperature 0.6, 1,024 tokens) | **462 tok/s** | **1,778 tok/s** |
-| Creative story (temperature 0.6, hard to predict) | 375 tok/s | 1,568 tok/s |
-| Structured JSON (temperature 0, best case for MTP) | **682 tok/s** | **2,824 tok/s** |
-| Agent-workload replay (120 calls shaped like our agent's traffic, warm prefix cache) | 370–385 tok/s | — |
+| Explanatory text (temperature 0.6, 1,024 tokens) | **462 / 1,778** | 418–426 / 1,616–1,634 ¹ |
+| Creative story (temperature 0.6, hard to predict) | **375 / 1,568** | 328–333 / 1,371–1,386 ¹ |
+| Structured JSON (temperature 0, best case for MTP) | 682 / 2,824 | **761 / 3,012** |
+| Agent-workload replay (120 calls shaped like our agent's traffic, warm prefix cache), single stream | **370–385** | 361–377 |
+
+¹ Measured on 11-30 on the previous image, whose decode step is 4.6% slower at the same draft count. Not re-measured on the current one. Even scaled by that 4.6%, 4 drafts stays below 3 on these rows.
+
+**Which one to use.** 3 drafts unless nearly all of your output is JSON or another fixed format. A fourth draft makes every step 10% longer and only pays off when it is almost always accepted: JSON accepts 98% of drafts, explanatory text about 58%, agent traffic about 40%.
 
 | Prefill | |
 |---|---|
@@ -19,9 +25,9 @@ It is written from running this since late October as the backend of one long-co
 | Cold 60K-token prompt, time to first token | 4.23 s |
 | Cold prompt ≤ 1.5K tokens, time to first token | 0.03–0.10 s |
 
-How we measured: MTP with 3 draft tokens is on for every row, so tok/s depends on how predictable the text is (acceptance length 2.2 for the story, 2.75 for the explanation, 3.9 for the JSON, about 1.3 for the agent replay). We report all of them instead of one headline. The first three rows are the mean of 2 runs after a warm-up, against the production server. The scripts are in [`bench/`](bench/): `quick.py` runs the JSON rows and the 16K prefill in about 40 s, `normal.py` the everyday rows in about 1 min. The agent replay and its method are in [`llm-inference-bench/pc2/bench-2026-12-04`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/bench-2026-12-04).
+How we measured: tok/s depends on how predictable the text is (with 3 drafts, acceptance length 2.2 for the story, 2.75 for the explanation, 3.9 out of 4 for the JSON). We report all of them instead of one headline. The 3-draft rows are the mean of 2 runs after a warm-up, against the production server. Prefill does not depend on the draft count (16K: 14,330 vs 14,290 tok/s). The scripts are in [`bench/`](bench/): `quick.py` runs the JSON rows and the 16K prefill in about 40 s, `normal.py` the everyday rows in about 1 min. The agent replay and its method are in [`llm-inference-bench/pc2/bench-2026-12-04`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/bench-2026-12-04).
 
-**What changed on 12-04.** We moved to a newer nightly, added a one-line-scope kernel dispatch change for SM120 and went from 4 to 3 draft tokens. Per decode step this is 4.6% faster at the same draft count. With 3 drafts, agent-workload decode is about 6% faster again (paired over 240 requests, 95% CI +2.4% to +10.0%). Structured JSON went the other way, 10% lower than with 4 drafts (682 vs 761). We serve an agent, so we chose 3.
+**What changed on 12-04.** We moved to a newer nightly, added a one-line-scope kernel dispatch change for SM120 and went from 4 to 3 draft tokens. Per decode step this is 4.6% faster at the same draft count. With 3 drafts, agent-workload decode is about 6% faster again (paired over 240 requests, 95% CI +2.4% to +10.0%). Structured JSON went the other way, 10% lower than with 4 drafts (682 vs 761). We serve an agent, so production runs 3.
 
 ## Setup
 

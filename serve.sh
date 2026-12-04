@@ -15,6 +15,7 @@ PATCH_DIR="${PATCH_DIR:?set PATCH_DIR to the directory holding the 17 patched fi
 MODEL="${MODEL:?set MODEL to the model directory, as seen inside the container under /root/.cache/huggingface}"
 NAME="${NAME:-qwen-flash-next}"
 PORT="${PORT:-8036}"
+DRAFTS="${DRAFTS:-3}"   # MTP draft tokens: 3 for agent/chat traffic, 4 for mostly-JSON output (RECIPE.md)
 CTX=524288   # YaRN x2 over the 262,144-token native window, for the model and the drafter
 
 MOUNTS=()
@@ -28,8 +29,9 @@ CACHE="${CACHE:-$HOME/.cache/qwen-flash-next}"
 mkdir -p "$CACHE"/{flashinfer,triton,vllm}
 MOUNTS+=(-v "$CACHE/flashinfer:/root/.cache/flashinfer" -v "$CACHE/triton:/root/.triton" -v "$CACHE/vllm:/root/.cache/vllm")
 
-# 3 draft tokens: +6% over 4 on agent traffic (paired), but 4 is 10% faster on structured JSON. See RECIPE.
-SPEC="{\"method\":\"qwen4_exp_mtp\",\"num_speculative_tokens\":3,\"max_model_len\":$CTX,\"moe_backend\":\"b12x\",\"draft_sample_method\":\"probabilistic\",\"draft_lm_head_quantization\":\"nvfp4\"}"
+# 3 drafts: +6% over 4 on agent traffic (paired). 4 drafts: +12% on structured JSON. See RECIPE.
+[ "$DRAFTS" = 3 ] || [ "$DRAFTS" = 4 ] || { echo "DRAFTS must be 3 or 4"; exit 1; }
+SPEC="{\"method\":\"qwen4_exp_mtp\",\"num_speculative_tokens\":$DRAFTS,\"max_model_len\":$CTX,\"moe_backend\":\"b12x\",\"draft_sample_method\":\"probabilistic\",\"draft_lm_head_quantization\":\"nvfp4\"}"
 # Decode graphs for 1-8 requests. Prefill graphs every 128 tokens up to 2048 (4096 was slower than none).
 GRAPHS='{"cudagraph_mode":"FULL_AND_PIECEWISE","decode_cudagraph_capture_request_sizes":[1,2,3,4,6,8],"prefill_cudagraph_capture_token_sizes":[128,256,384,512,640,768,896,1024,1152,1280,1408,1536,1664,1792,1920,2048]}'
 # Must be nested under text_config: a top-level rope_parameters override is silently ignored.

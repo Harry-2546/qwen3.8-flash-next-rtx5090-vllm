@@ -63,7 +63,19 @@ The override must be nested under `text_config`. The top-level form starts witho
 --speculative-config '{"method":"qwen4_exp_mtp","num_speculative_tokens":3,"max_model_len":524288,"moe_backend":"b12x","draft_sample_method":"probabilistic","draft_lm_head_quantization":"nvfp4"}'
 ```
 
-- **3 draft tokens.** This is the setting we changed most often, so here is the history:
+**Two settings.** `serve.sh` takes `DRAFTS=3` (default) or `DRAFTS=4`, and nothing else changes. The speed table in the README shows both. Use 4 only when nearly all output is JSON or another fixed format.
+
+| | 3 drafts | 4 drafts |
+|---|---|---|
+| Decode step at 2K context | 5.91 ms | 6.51 ms |
+| Best for | agent turns, chat, explanations, writing | JSON, structured extraction, fixed templates |
+| Agent replay, paired over 240 requests | **+6.0%** (95% CI +2.4% to +10.0%) | baseline |
+| Structured JSON single stream | 682 tok/s | **761 tok/s** |
+| Quality gate (GSM8K 250 / wikitext ppl / needle) | 96.8 / 5.388 / 6/6 | 97.6 / 5.412 / 6/6 |
+
+Switching means a restart (about 5 minutes here), because the draft count is fixed when the engine starts and both settings don't fit on the cards at once.
+
+- **Draft count history.** This is the setting we changed most often:
   - 11-21: 4 drafts was −3% single and −2 to −7% at 8-way, so we used 3.
   - 11-28: on the unpadded MoE kernel, 4 drafts was +12.8% on structured JSON single stream, +5% at 8-way, and +5.7% on 8 everyday prompts at temperature 0. We switched to 4.
   - 12-04: we replayed agent-shaped traffic with both settings, same prompts, 240 request pairs. 3 drafts was **+6.0% (95% CI +2.4% to +10.0%)**. A same-config control on two days differed by 1.2%. Structured JSON still favors 4 (761 vs 682 tok/s single), because it accepts 3.9 tokens per step and agent traffic accepts about 1.3. We serve an agent, so we went back to 3.
@@ -124,7 +136,6 @@ The 95 GiB checkpoint by component: MoE experts 59.9, n-gram embedding 26.9 (hos
 | Change | Result |
 |---|---|
 | Batch-sharded sampling (vllm#61018) | +4.8% at 8-way alone, +0.9% on top of the NVFP4 draft head, −2.8% single |
-| 4 draft tokens | See the speculative decoding section. Faster on structured JSON, 6% slower on agent traffic |
 | torch.compile, all-reduce/RMSNorm fusion | −2.5 to −4.5% |
 | b12x PCIe all-reduce | −4% vs FlashInfer PCIe IPC |
 | Prefill chunk 6144 / 3072 (against 4096) | −5% at 8-way / +3 s TTFT |
