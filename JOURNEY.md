@@ -1,6 +1,6 @@
 # How we got here
 
-Dates are 2026, times UTC. Hardware build and PCIe bring-up are in [`4x5090-rig`](https://github.com/Harry-2546/4x5090-rig).
+Dates are 2026, times UTC. Hardware build and PCIe bring-up are in [`rtx-5090-p2p-pex88096-consumer-platform`](https://github.com/Harry-2546/rtx-5090-p2p-pex88096-consumer-platform).
 
 ## Late October: a community image
 
