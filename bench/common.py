@@ -6,7 +6,7 @@ M = os.environ.get("BENCH_MODEL", "vllm/qwen3.8-flash-next")
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(HERE, "results.jsonl")
 BASALT = os.path.join(os.path.expanduser(os.environ.get("BASALT_FIXTURES", "~/basalt/data/bench")), "")
-RETRIES = 2  # re-run an item this many times if foreign (Hermes) requests overlapped it
+RETRIES = 2  # re-run an item this many times if foreign (production) requests overlapped it
 
 
 def _req(path, body):
