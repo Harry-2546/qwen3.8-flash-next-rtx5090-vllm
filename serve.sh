@@ -1,17 +1,17 @@
 #!/bin/bash
 # Qwen3.8-Flash-Next (NVFP4 checkpoint, BF16 vision tower) on 4x RTX 5090, TP4, 524K context.
-# Production configuration as of 2026-12-04. RECIPE.md explains every flag.
+# Production configuration as of 2026-12-08. RECIPE.md explains every flag.
 #
-# PATCH_DIR must hold the 17 patched files under PATCH_DIR/vllm/... and PATCH_DIR/flashinfer/...,
-# at their site-packages paths. build_patches.sh makes them from the unmodified image and
-# llm-inference-bench/pc2/recipe-2026-12-04 (port1b7d.diff, hc120.diff, phase_split.py):
-#   ./build_patches.sh ~/qwen-patches /path/to/llm-inference-bench/pc2/recipe-2026-12-04
+# PATCH_DIR must hold the 24 patched files: 22 under PATCH_DIR/vllm/... and PATCH_DIR/flashinfer/...
+# at their site-packages paths, plus d7opt.py and d7pre.py at the top. build_patches.sh makes them
+# from the unmodified image and llm-inference-bench/pc2/recipe-2026-12-08:
+#   ./build_patches.sh ~/qwen-patches /path/to/llm-inference-bench/pc2/recipe-2026-12-08
 #
 # Host: ~125 GiB RAM visible (27 GiB pinned n-gram embedding + 56 GB CPU KV tier), persistence mode on.
 set -euo pipefail
 IMG=vllm/vllm-openai:nightly-1b7ddf0ef7cf16fe6fd4e6adc7c2a7f596518e84
 SITE=/usr/local/lib/python3.14/dist-packages
-PATCH_DIR="${PATCH_DIR:?set PATCH_DIR to the directory holding the 17 patched files}"
+PATCH_DIR="${PATCH_DIR:?set PATCH_DIR to the directory holding the 24 patched files}"
 MODEL="${MODEL:?set MODEL to the model directory, as seen inside the container under /root/.cache/huggingface}"
 NAME="${NAME:-qwen-flash-next}"
 PORT="${PORT:-8036}"
@@ -21,8 +21,8 @@ CTX=524288   # YaRN x2 over the 262,144-token native window, for the model and t
 MOUNTS=()
 while IFS= read -r -d '' f; do
   rel="${f#"$PATCH_DIR"/}"; MOUNTS+=(-v "$f:$SITE/$rel:ro")
-done < <(find "$PATCH_DIR/vllm" "$PATCH_DIR/flashinfer" -name '*.py' -print0)
-[ "${#MOUNTS[@]}" -eq 34 ] || { echo "expected 17 patched files in $PATCH_DIR, got $((${#MOUNTS[@]}/2))"; exit 1; }
+done < <(find "$PATCH_DIR/vllm" "$PATCH_DIR/flashinfer" -name '*.py' -print0; printf '%s\0' "$PATCH_DIR/d7opt.py" "$PATCH_DIR/d7pre.py")
+[ "${#MOUNTS[@]}" -eq 48 ] || { echo "expected 24 patched files in $PATCH_DIR, got $((${#MOUNTS[@]}/2))"; exit 1; }
 
 # Compile/tuning caches survive container restarts. b12x tunes kernels on first use.
 CACHE="${CACHE:-$HOME/.cache/qwen-flash-next}"
@@ -45,7 +45,7 @@ docker run -d --name "$NAME" --restart unless-stopped \
   -e VLLM_B12X_MOE_FP4_FORCE_A16=1 \
   -e NOPAD_ALIGN=32 -e B12X_K32_TILES=1 \
   -e B12X_W4A16_SMALL_M_OCCUPANCY=2 \
-  -e VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1 -e VLLM_CUSTOM_AR_ALLOW_PCIE=1 -e VLLM_CUSTOM_ALL_GATHER=1 \
+  -e VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1 -e VLLM_CUSTOM_AR_ALLOW_PCIE=1   -e D7_AG_MAXB=2097152 -e D7_AG_LOG=0 -e D7_PLEAR=1   -e D7_PDL=1 -e D7_HC8=1 -e D7_SMALLLIN=1 -e D7_SMALLLIN_MAXW=163840 -e D7_SHGATE=1 \
   -e NCCL_PROTO=Simple \
   -e VLLM_DISABLE_EAGLE_BLOCK_DROP=1 -e VLLM_MOE_USE_DEEP_GEMM=0 -e VLLM_USE_DEEP_GEMM=0 \
   -e VLLM_GDN_FUSE_IN_PROJ=1 -e VLLM_ALLOW_LONG_MAX_MODEL_LEN=1 \
@@ -57,7 +57,7 @@ docker run -d --name "$NAME" --restart unless-stopped \
   --quantization modelopt_mixed \
   --tensor-parallel-size 4 --async-scheduling --max-num-seqs 8 \
   --max-model-len "$CTX" --hf-overrides "$YARN" \
-  --kv-cache-dtype fp8 --kv-cache-memory 6000000000 \
+  --kv-cache-dtype fp8 --kv-cache-memory 5000000000 \
   --kv-offloading-size 56 --kv-offloading-backend native \
   --enable-prefix-caching --enable-prompt-tokens-details \
   --enable-auto-tool-choice --tool-call-parser qwen3_xml --reasoning-parser qwen3 \

@@ -76,9 +76,15 @@ Changes that followed:
 - **12-03:** about 30 configurations. Two were kept: the newer nightly `1b7ddf0ef7` with the patches ported (−2.3% step time), and enabling the HC small-M kernel on SM120 (−2.2% more). GEMM tile overrides, adaptive verification, sparse draft top-k, ReplaySSM, a DFlash2 drafter and several scheduler PRs did not help (table in RECIPE).
 - **12-04:** a 15-call test had pointed to 4 drafts. Full-size paired runs over 240 requests showed 3 drafts 6.0% faster on agent traffic (95% CI +2.4% to +10.0%), while structured JSON stays 10% faster with 4. Production went back to 3 drafts at 13:26 UTC. We also built a 24-call test from the requests that behave the same on every run, which cut the short test's noise from 8.7% to 3.2%.
 
+## 12-07 → 12-08: decode kernels and PCIe collectives
+
+- **12-07:** a trace showed the two parallel MoE branches (shared expert and router + experts) taking about 27 µs each, and hyper-connections about 1.3 ms per step. Our own bf16 kernels looked 30–40% faster in a microbenchmark but were slower in the real step: the microbenchmark kept the weights in L2. With 40 rotated weight copies the existing CuTe kernels were already near bandwidth, so only reading fewer bytes could help. FP8 hyper-connection weights for decode (−2.9%) and a bf16 GEMV for the tiny `in_proj_ba` (−1.7%) went to production.
+- **12-08:** an old trace showed about 10 NCCL all-gathers per decode step, about 280 µs in total including waits. vLLM's custom all-gather is disabled on more than two PCIe GPUs, and FlashInfer's PCIe IPC all-gather was not wired in. We routed the small ones through it, following [vllm#65359](https://github.com/vllm-project/vllm/issues/65359): −2.5%. With the n-gram embedding all-reduce on IPC and [vllm#72079](https://github.com/vllm-project/vllm/pull/72079), the step went from 5.77 to 5.56 ms. Quality gate and 460K needle unchanged.
+
 ## What is next
 
 - Fewer, larger GEMMs. About 1 ms of every step is the fixed cost of 228 small GEMM calls, which tile tuning cannot remove. Merging calls can.
-- The hyper-connection weights are replicated on every rank in bf16 (about 1.26 GB read per step per card). Sharding them or storing them in FP8 would cut that read.
+- Prefill still reads the bf16 hyper-connection weights. Moving prefill to the FP8 copy would let us drop the bf16 one and get about 650 MiB per card back.
+- Tune FlashInfer's PCIe IPC all-gather for our exact shapes (it runs on its seed policy now).
 - Send the SM120 HC dispatch change upstream, and get the other patches merged so the image needs fewer of them.
 - Watch GPU0.

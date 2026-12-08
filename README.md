@@ -1,31 +1,40 @@
-# Qwen3.8-Flash-Next on 4× RTX 5090: 460 tok/s, 524K context, vLLM recipe
+# Qwen3.8-Flash-Next on 4× RTX 5090: 500 tok/s, 524K context, vLLM recipe
 
 How we serve Qwen3.8-Flash-Next (NVFP4 checkpoint, BF16 vision tower) on four consumer Blackwell cards over plain PCIe, at its full 524K context, with vision, tool calling, reasoning and MTP speculative decoding. The page gives the exact launch command, the reason and the measurement behind every flag, the patches, and scripts to reproduce the numbers.
 
 It is written from running this since late October as the backend of one long-context agent (about 15,400 requests in the week of 11-21 alone). Every number here was measured on this machine. Raw measurements are in [`llm-inference-bench`](https://github.com/Harry-2546/llm-inference-bench), and the hardware build is in [`rtx-5090-p2p-pex88096-consumer-platform`](https://github.com/Harry-2546/rtx-5090-p2p-pex88096-consumer-platform).
 
-## Speed (2026-12-04)
+## Speed (2026-12-08)
 
 Two settings of the same server, differing only in the number of MTP draft tokens (`DRAFTS=3` or `4` in `serve.sh`). Single stream / 8 concurrent, tok/s:
 
 | Test | 3 drafts (default) | 4 drafts |
 |---|---|---|
-| Explanatory text (temperature 0.6, 1,024 tokens) | **462 / 1,778** | 418–426 / 1,616–1,634 ¹ |
-| Creative story (temperature 0.6, hard to predict) | **375 / 1,568** | 328–333 / 1,371–1,386 ¹ |
-| Structured JSON (temperature 0, best case for MTP) | 682 / 2,824 | **761 / 3,012** |
-| Agent-workload replay (120 calls shaped like our agent's traffic, warm prefix cache), single stream | **370–385** | 361–377 |
+| Explanatory text (temperature 0.6, 1,024 tokens) | **499 / 1,824** | 418–426 / 1,616–1,634 ¹ |
+| Creative story (temperature 0.6, hard to predict) | **409 / 1,610** | 328–333 / 1,371–1,386 ¹ |
+| Structured JSON (temperature 0, best case for MTP) | 746 / 2,906 | **761 / 3,012** ² |
+| Agent-workload replay (120 calls shaped like our agent's traffic, warm prefix cache), single stream | **370–385** ² | 361–377 ² |
 
-¹ Measured on 11-30 on the previous image, whose decode step is 4.6% slower at the same draft count. Not re-measured on the current one. Even scaled by that 4.6%, 4 drafts stays below 3 on these rows.
+¹ Measured on 11-30 on the previous image, whose decode step is about 14% slower at the same draft count. Not re-measured since.
+
+² Measured on 12-04, before the 12-07 and 12-08 kernel changes (decode step 6.05 ms, now 5.56 ms). Not re-measured since. The 3-draft agent replay should be higher now.
 
 **Which one to use.** 3 drafts unless nearly all of your output is JSON or another fixed format. A fourth draft makes every step 10% longer and only pays off when it is almost always accepted: JSON accepts 98% of drafts, explanatory text about 58%, agent traffic about 40%.
 
 | Prefill | |
 |---|---|
-| Cold 16K-token prompt | 14,330 tok/s |
+| Cold 16K-token prompt | 14,340 tok/s |
 | Cold 60K-token prompt, time to first token | 4.23 s |
 | Cold prompt ≤ 1.5K tokens, time to first token | 0.03–0.10 s |
 
-How we measured: tok/s depends on how predictable the text is (with 3 drafts, acceptance length 2.2 for the story, 2.75 for the explanation, 3.9 out of 4 for the JSON). We report all of them instead of one headline. The 3-draft rows are the mean of 2 runs after a warm-up, against the production server. Prefill does not depend on the draft count (16K: 14,330 vs 14,290 tok/s). The scripts are in [`bench/`](bench/): `quick.py` runs the JSON rows and the 16K prefill in about 40 s, `normal.py` the everyday rows in about 1 min. The agent replay and its method are in [`llm-inference-bench/pc2/bench-2026-12-04`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/bench-2026-12-04).
+How we measured: tok/s depends on how predictable the text is (with 3 drafts, acceptance length 2.2 for the story, 2.75 for the explanation, 3.9 out of 4 for the JSON). We report all of them instead of one headline. The 3-draft rows are the mean of 2 runs after a warm-up, against the production server (12-08). Prefill does not depend on the draft count (16K: 14,330 vs 14,290 tok/s on 12-04). The scripts are in [`bench/`](bench/): `quick.py` runs the JSON rows and the 16K prefill in about 40 s, `normal.py` the everyday rows in about 1 min. The agent replay and its method are in [`llm-inference-bench/pc2/bench-2026-12-04`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/bench-2026-12-04).
+
+**What changed on 12-07 and 12-08.** Decode step 6.05 → 5.56 ms (−8%), same quality, measured as alternated restarts against the previous production config. Four changes, all in RECIPE:
+
+- On this PCIe-only TP4 box vLLM sent every tensor-parallel all-gather through NCCL, about 10 per decode step (logits and the MTP drafter), because its own custom all-gather is disabled on more than two PCIe GPUs. Routing the small ones through FlashInfer's PCIe IPC all-gather, as proposed in [vllm#65359](https://github.com/vllm-project/vllm/issues/65359), took 2.5% off every step.
+- Hyper-connection weights read as FP8 with a per-row scale for decode (M ≤ 16): −2.9%.
+- The tiny `in_proj_ba` GDN projection as a bf16 GEMV instead of MXFP8 quantize + GEMM: −1.7%.
+- The n-gram embedding all-reduce through FlashInfer's PCIe IPC all-reduce, and [vllm#72079](https://github.com/vllm-project/vllm/pull/72079): about −1.1% together.
 
 **What changed on 12-04.** We moved to a newer nightly, added a one-line-scope kernel dispatch change for SM120 and went from 4 to 3 draft tokens. Per decode step this is 4.6% faster at the same draft count. With 3 drafts, agent-workload decode is about 6% faster again (paired over 240 requests, 95% CI +2.4% to +10.0%). Structured JSON went the other way, 10% lower than with 4 drafts (682 vs 761). We serve an agent, so production runs 3.
 
@@ -34,10 +43,10 @@ How we measured: tok/s depends on how predictable the text is (with 3 drafts, ac
 | | |
 |---|---|
 | Hardware | 4× RTX 5090 32 GB behind a Broadcom PEX88096 PCIe switch (no NVLink), i7-12700K, 128 GB DDR4 (125 GiB visible) |
-| Engine | upstream vLLM nightly `1b7ddf0ef7` (2026-12-02), unmodified image, 17 patched files mounted read-only |
-| Context | 524,288 tokens (YaRN ×2). 742,617 tokens of fp8 KV on the GPUs, plus a 56 GB KV tier in host RAM |
+| Engine | upstream vLLM nightly `1b7ddf0ef7` (2026-12-02), unmodified image, 24 patched files mounted read-only |
+| Context | 524,288 tokens (YaRN ×2). 619,343 tokens of fp8 KV on the GPUs, plus a 56 GB KV tier in host RAM |
 | Features | vision, tool calling, reasoning parser, prefix caching, MTP speculative decoding |
-| Quality (12-04) | GSM8K 96.8% (250 questions), wikitext perplexity 5.388 (256 × 100 tokens), needle 6/6 at 32K and 128K |
+| Quality (12-08) | GSM8K 97.2% (250 questions), BFCL 93.0 / 96.0 (multiple / simple, 200 each), IFEval prompt-strict 84.7 (541), needle 9/9 at 32K, 128K and 460K. 12-04: GSM8K 96.8%, wikitext perplexity 5.388 |
 
 ## Read next
 
@@ -45,7 +54,7 @@ How we measured: tok/s depends on how predictable the text is (with 3 drafts, ac
 - [`LESSONS.md`](LESSONS.md): the mistakes that cost us the most time, how each one showed up, and how to check for it.
 - [`JOURNEY.md`](JOURNEY.md): dated timeline from a community image to upstream vLLM, including what we tried and dropped.
 - [`CLOCKS.md`](CLOCKS.md): per-GPU clock tuning so the four tensor-parallel ranks run in step.
-- [`serve.sh`](serve.sh): the launch script. [`build_patches.sh`](build_patches.sh) builds the 17 files it mounts.
+- [`serve.sh`](serve.sh): the launch script. [`build_patches.sh`](build_patches.sh) builds the 24 files it mounts.
 - [`bench/`](bench/): the speed-test scripts behind the tables above.
 
 ## The short version
@@ -67,7 +76,7 @@ If you only read one section:
 ## What is not here
 
 - The checkpoint itself: a Qwen3.8-Flash-Next NVFP4 checkpoint (NVFP4 experts, MXFP8 linear layers). Building a directory with the original-precision vision tower is described in [`llm-inference-bench/pc2/fast-2026-11`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/fast-2026-11) (`tools/mk_bf16vis.py`).
-- The patch sources. They are the upstream PR diffs listed in RECIPE plus small local fixes, published as diffs against the image in [`llm-inference-bench/pc2/recipe-2026-12-04`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/recipe-2026-12-04).
+- The patch sources. They are the upstream PR diffs listed in RECIPE plus small local fixes, published as diffs against the image in [`llm-inference-bench/pc2/recipe-2026-12-08`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/recipe-2026-12-08).
 
 ## License
 
