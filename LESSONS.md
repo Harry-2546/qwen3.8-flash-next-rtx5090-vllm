@@ -103,7 +103,7 @@ We once took a count of "was not prepared before its first use" warnings as a si
 
 ### 17. Keep patches as files, not as an image
 
-Our first stack, a community image, had replaced 11 core vLLM files and could not take upstream fixes without redoing its work. The current stack mounts 17 read-only files over an unmodified nightly. When a newer nightly arrived, carrying the patches over took minutes: 9 of 16 files were unchanged upstream and the other 7 applied cleanly.
+Our first stack, a community image, had replaced 11 core vLLM files and could not take upstream fixes without redoing its work. The 11-28 stack mounted 17 read-only files over an unmodified nightly. When a newer nightly arrived, carrying the patches over took minutes: 9 of 16 files were unchanged upstream and the other 7 applied cleanly. It still works at a larger size: moving 63 mounted files to the 12-23 nightly, 39 were unchanged upstream, 16 merged cleanly, 3 needed a hand merge and 5 are our own new files.
 
 ## Agent workloads
 
@@ -114,3 +114,35 @@ An agent turn sends ~150K tokens of history and adds ~3K. With a prefix-cache hi
 ### 19. YaRN does not make prefill slower, long sessions do
 
 Turning YaRN off or using a smaller factor did not change prefill speed (±10%, within noise). What helps with several long sessions at once is making them fit the KV pool together, e.g. by compressing context earlier on the client side.
+
+## Kernel work (12-07 to 12-24)
+
+### 20. A microbenchmark with weights in L2 picks the wrong kernel
+
+- **Symptom:** our bf16 hyper-connection kernels were 30–40% faster than the existing ones in a microbenchmark and 3% slower in the real step (12-07). MoE split-K at 4 rows saved 0.4 µs per call and made the served step 4.6% slower (12-21).
+- **Cause:** a microbenchmark that calls the same weights again and again keeps them in L2. In the model every layer reads its own weights cold.
+- **Check:** rotate 40 or more weight copies so each call reads from memory, and treat that only as a screen. Decide on served rounds.
+
+### 21. Time off the critical path is not saved
+
+Removing 108 µs per step of kernels on the shared-expert branch changed nothing, because that branch runs on a second stream under the routed experts. Rank targets by each kernel's exclusive time (the part of its time when nothing else runs), not by its total time.
+
+### 22. Compare a number only with one from the same script
+
+Our replay step time (24 agent calls, single stream) and our concurrency probe at one request read about 2.5% apart on the same build. A before taken from one and an after taken from the other would invent or hide a gain of that size. Every number in these pages names its script, and old numbers are only compared with new ones from the same one.
+
+### 23. A faster draft can be a worse draft
+
+Running the drafter's attention projections in MXFP8 made each step 0.6% shorter and the drafts less often accepted, for no net gain. What works for draft and sampling changes: the same 24 calls on every round, acceptance paired per request, and a t-value, not a comparison of round means.
+
+### 24. Hiding a small kernel can speed up the collective after it
+
+After one 3 µs GEMM per GDN layer moved onto a second stream (together with a wider GEMV tile and a bug fix), the all-reduce's exclusive time per step went from 538 to 408 µs, with the same 102 calls and no change to the all-reduce. The most likely reason is that the ranks reached it closer together and waited less for the slowest one, so part of the gain showed up in the collective, not in the layers that changed. When ranks wait on each other, look at what makes them arrive at different times.
+
+### 25. Splitting a fused kernel across two streams is usually slower
+
+The sparse-attention prepare kernel runs two independent parts in one grid. Launching the second part on its own stream, to overlap it with the indexer's work, was bit-identical and 0.8–3.1 µs per layer slower: the fused kernel already ran both parts in parallel, and the split only added a launch and an event wait. Overlap helps when the two pieces were running one after the other, not when one grid was already doing both.
+
+### 26. Check that the reference itself is deterministic
+
+A bit-identity test of the split kernel failed on the selected block indices. The top-k kernel behind them writes its results with atomic adds, so the set is stable but the order changes from run to run. The test now sorts each row before comparing, and still compares the attention output bit for bit. Before blaming a change, run the unchanged path twice.
