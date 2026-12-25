@@ -1,24 +1,25 @@
-# Qwen3.8-Flash-Next on 4× RTX 5090: 611 tok/s, 524K context, vLLM recipe
+# Qwen3.8-Flash-Next on 4× RTX 5090: 590 tok/s, 524K context, vLLM recipe
 
 How we serve Qwen3.8-Flash-Next (NVFP4 checkpoint, BF16 vision tower) on four consumer Blackwell cards over plain PCIe, at its full 524K context, with vision, tool calling, reasoning and MTP speculative decoding. The page gives the exact launch command, the reason and the measurement behind every flag, the patches, and scripts to reproduce the numbers.
 
 It is written from running this since late October as the backend of one long-context agent (about 15,400 requests in the week of 11-21 alone). Every number here was measured on this machine, with its date and method. Raw measurements are in [`llm-inference-bench`](https://github.com/Harry-2546/llm-inference-bench), and the hardware build is in [`rtx-5090-p2p-pex88096-consumer-platform`](https://github.com/Harry-2546/rtx-5090-p2p-pex88096-consumer-platform).
 
-## Speed in production (2026-12-24)
+## Speed of the published build (2026-12-23)
 
-Production has moved past the 12-08 config that `serve.sh` builds. The patch set behind these numbers is not published yet (see "What is not here"), so for now they can be checked against the method and the raw rows, not rebuilt.
+[`serve.sh`](serve.sh) and [`build_patches.sh`](build_patches.sh) build and launch the 12-23 production build `prodn101e` from the patch set in [`llm-inference-bench/pc2/recipe-2026-12-23`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/recipe-2026-12-23). That is the bold column, and every headline number on this page is from it. Production moved to `prodn105` on 12-24 with five more changes (the last bullet below). They are not in the published set yet, so the 12-24 column is marked as such and can only be checked against the method and the raw rows, not rebuilt.
 
-| Test | 11-21 | 12-22 (`prodn83`) | 12-23 (`prodn101e`) | 12-24 (`prodn105`) |
+| Test | 11-21 | 12-22 (`prodn83`) | 12-23 (`prodn101e`, published) | 12-24 (`prodn105`), not in the published set yet |
 |---|---|---|---|---|
-| Single stream, tok/s | 379.3 | 584.5 | 590.2 | **610.9** |
-| 8 concurrent, tok/s | 1,375 | 2,156 | 2,254 | **2,278** |
+| Single stream, tok/s | 379.3 | 584.5 | **590.2** | 610.9 |
+| 8 concurrent, tok/s | 1,375 | 2,156 | **2,254** | 2,278 |
 | Cold 60K-token prompt, time to first token | 4.65 s | 3.79 s | 3.79 s | 3.78–3.82 s |
 
 The same `fastprobe.py` on all four dates, unchanged since 11-21: explanation prompts, 1,024 tokens, temperature 0.6, thinking off, mean of 3 runs after 3 warm-ups. The 12-22 to 12-24 runs were on the live server minutes after each deploy. Single-stream runs of one build spread by ±4%, so the 12-24 changes, each under 2%, were measured with alternated step-time rounds instead (below and in JOURNEY).
 
-- **Decode step** on the same 24 agent-shaped calls as on 12-04: 6.06 ms (12-04 config) → 5.56 ms (12-08) → 4.47 ms (12-23) → 4.39 ms (12-24), −27%. At 1, 6 and 8 concurrent requests the step is 4.28–4.30, 7.97–8.02 and 9.05–9.09 ms (12-23: 4.37, 8.06, 9.15).
-- **Structured JSON** (quick.py, temperature 0): 921–922 tok/s single stream, 4,185–4,256 at 8-way, 16K prefill about 15,800 tok/s.
-- **Quality gate** on the current build: GSM8K 97.2, BFCL 94.5 / 98.0, IFEval prompt-strict 84.47, needle 9/9 at 32K, 128K and 460K.
+- **Reproduced from this repo** (12-24, 23:32–23:57 UTC): `build_patches.sh` and `serve.sh` as published, fresh compile and tuning caches, on the same machine after one card was replaced. fastprobe 591.1 tok/s single stream (596.5 / 591.8 / 584.9) and 2,267 at 8-way, cold 60K TTFT 3.80 s, mini2 step 4.471 ms, c8step 4.376 ms at one request and 9.09–9.14 ms at 8. Gate: GSM8K 96.8, BFCL 94.5 / 97.0, IFEval prompt-strict 86.14 (instruction-strict 90.41), needle 9/9 at 32K, 128K and 460K. No errors in the log.
+- **Decode step** on the same 24 agent-shaped calls as on 12-04: 6.05 ms (12-04 config) → 5.56 ms (12-08) → 4.47 ms (12-23), −26%. At 1, 6 and 8 concurrent requests the 12-23 step is 4.37, 8.06 and 9.15 ms. Not in the published set yet: the 12-24 build reaches 4.39 ms on the 24 calls (−27%) and 4.28–4.30, 7.97–8.02 and 9.05–9.09 ms at 1, 6 and 8 requests. Re-measured after replacing one card (12-24, 21:51–21:53 UTC): 605.2 / 2,265 tok/s on the same fastprobe, the same speed within noise.
+- **Structured JSON** (quick.py, temperature 0, the 12-23 build on a test container): 902.8–904.0 tok/s single stream, 4,123–4,286 at 8-way, 16K prefill about 15,800 tok/s. The 12-24 build, not in the published set yet: 921–922 and 4,185–4,256.
+- **Quality gate** on the 12-23 build: GSM8K 96.8, BFCL 94.0 / 96.0, IFEval prompt-strict 85.77, needle 9/9 at 32K, 128K and 460K.
 - Every number, the scripts and the raw rows: [`llm-inference-bench/pc2/prod-2026-12-24`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/prod-2026-12-24).
 
 **What changed since 12-08**, in short (dated, with each change's measured effect, in JOURNEY):
@@ -28,11 +29,11 @@ The same `fastprobe.py` on all four dates, unchanged since 11-21: explanation pr
 - Our own Triton kernels: an MXFP8 weight GEMV for the small decode linears, MXFP8 quantization fused into the hyper-connection up kernel, and a top-k/top-p filter over 256 candidates instead of the full vocabulary.
 - Sparse logits for speculative decoding. The verify step samples from each rank's top 64 and the drafter keeps the exact global top 20. The sparse verify path only runs for greedy or top-k up to 20, where it gives the same distribution as full logits, so rejection sampling stays exact. Block verification raised accepted drafts enough for +3.9% decode on paired agent calls.
 - Memory: FP8 indexer KV, the bf16 hyper-connection copy dropped, load-time temporaries freed. The GPU KV pool went from 619,343 to 913,690 tokens.
-- More work on parallel streams and fewer collectives (12-24): the small `in_proj_ba` projection of every GDN layer runs on its own stream under the larger `in_proj_qkvz`, and the drafter's two input projections share one all-gather and run their GEMMs on two streams. Together with a wider GEMV tile for 1–4 rows, the one-request step went from 4.37 to 4.29 ms.
+- More work on parallel streams and fewer collectives (12-24, not in the published set yet): the small `in_proj_ba` projection of every GDN layer runs on its own stream under the larger `in_proj_qkvz`, and the drafter's two input projections share one all-gather and run their GEMMs on two streams. Together with a wider GEMV tile for 1–4 rows, the one-request step went from 4.37 to 4.29 ms.
 
 ## Speed of the published 12-08 config
 
-Two settings of the same server, differing only in the number of MTP draft tokens (`DRAFTS=3` or `4` in `serve.sh`). Single stream / 8 concurrent, tok/s:
+Two settings of the same server, differing only in the number of MTP draft tokens (`DRAFTS=3` or `4` in `serve-2026-12-08.sh`). Single stream / 8 concurrent, tok/s:
 
 | Test | 3 drafts (default) | 4 drafts |
 |---|---|---|
@@ -69,7 +70,7 @@ How we measured: tok/s depends on how predictable the text is (with 3 drafts, ac
 | | |
 |---|---|
 | Hardware | 4× RTX 5090 32 GB behind a Broadcom PEX88096 PCIe switch (no NVLink), i7-12700K, 128 GB DDR4 (125 GiB visible) |
-| Engine | upstream vLLM nightly `1b7ddf0ef7` (2026-12-02), unmodified image, 24 patched files mounted read-only. Production on 12-24: nightly `c389fd6fa`, 73 patched or added files |
+| Engine | upstream vLLM nightly `c389fd6fa` (2026-12-23), unmodified image, 73 patched or added files mounted read-only (the published 12-23 set). The 12-08 config: nightly `1b7ddf0ef7`, 24 files |
 | Context | 524,288 tokens (YaRN ×2). 619,343 tokens of fp8 KV on the GPUs (913,690 in production since 12-22), plus a 56 GB KV tier in host RAM |
 | Features | vision, tool calling, reasoning parser, prefix caching, MTP speculative decoding |
 | Quality (12-08) | GSM8K 97.2% (250 questions), BFCL 93.0 / 96.0 (multiple / simple, 200 each), IFEval prompt-strict 84.7 (541), needle 9/9 at 32K, 128K and 460K. 12-04: GSM8K 96.8%, wikitext perplexity 5.388 |
@@ -80,7 +81,7 @@ How we measured: tok/s depends on how predictable the text is (with 3 drafts, ac
 - [`LESSONS.md`](LESSONS.md): the mistakes that cost us the most time, how each one showed up, and how to check for it.
 - [`JOURNEY.md`](JOURNEY.md): dated timeline from a community image to upstream vLLM, including what we tried and dropped.
 - [`CLOCKS.md`](CLOCKS.md): per-GPU clock tuning so the four tensor-parallel ranks run in step.
-- [`serve.sh`](serve.sh): the launch script. [`build_patches.sh`](build_patches.sh) builds the 24 files it mounts.
+- [`serve.sh`](serve.sh): the launch script for the 12-23 build. [`build_patches.sh`](build_patches.sh) builds the 73 files it mounts and checks their hashes. [`serve-2026-12-08.sh`](serve-2026-12-08.sh) and [`build_patches-2026-12-08.sh`](build_patches-2026-12-08.sh) do the same for the 12-08 config, with its 3/4-draft switch.
 - [`bench/`](bench/): the speed-test scripts behind the tables above.
 - [`llm-inference-bench/pc2/prod-2026-12-24`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/prod-2026-12-24): production on 12-24, every change since 12-08 with its measured effect.
 
@@ -105,7 +106,7 @@ If you only read one section:
 
 - The checkpoint itself: a Qwen3.8-Flash-Next NVFP4 checkpoint (NVFP4 experts, MXFP8 linear layers). Building a directory with the original-precision vision tower is described in [`llm-inference-bench/pc2/fast-2026-11`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/fast-2026-11) (`tools/mk_bf16vis.py`).
 - The patch sources. For the 12-08 config they are the upstream PR diffs listed in RECIPE plus small local fixes, published as diffs against the image in [`llm-inference-bench/pc2/recipe-2026-12-08`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/recipe-2026-12-08).
-- The patch set of the current production build (73 files on nightly `c389fd6fa`). It is not published yet. The numbers and the method are, in [`llm-inference-bench/pc2/prod-2026-12-24`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/prod-2026-12-24).
+- The patch sources of the 12-23 build are published as five diffs against the image plus our modules in [`llm-inference-bench/pc2/recipe-2026-12-23`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/recipe-2026-12-23), with a table of what every file does. The five 12-24 changes are not published yet. Production also mounts one local workaround for a hardware issue on one of our cards, which is not part of the published set.
 
 ## License
 

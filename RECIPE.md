@@ -2,7 +2,7 @@
 
 The full command is [`serve.sh`](serve.sh). This page explains each part.
 
-**Which config this is.** This page and `serve.sh` describe the 12-08 config, the latest patch set we publish in full. Production has moved on since (nightly `c389fd6fa`, 73 patched or added files on 12-24). The flags below still apply. What production added, with dates and measured effects, is in [`JOURNEY.md`](JOURNEY.md) and [`llm-inference-bench/pc2/prod-2026-12-24`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/prod-2026-12-24). "Measured" means an A/B on this machine, alternated where the difference was near the noise. Everything else is marked as carried over or not separately measured.
+**Which config this is.** The flag explanations below were written for the 12-08 config and still apply. `serve.sh` and `build_patches.sh` now build the 12-23 production build (nightly `c389fd6fa`, 73 files), whose patch set, new flags and per-file table are in [`llm-inference-bench/pc2/recipe-2026-12-23`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/recipe-2026-12-23). The 12-08 scripts are kept as `serve-2026-12-08.sh` and `build_patches-2026-12-08.sh`, and the engine and patch section right below describes that 12-08 set. What production added, with dates and measured effects, is in [`JOURNEY.md`](JOURNEY.md) and [`llm-inference-bench/pc2/prod-2026-12-24`](https://github.com/Harry-2546/llm-inference-bench/tree/master/pc2/prod-2026-12-24). "Measured" means an A/B on this machine, alternated where the difference was near the noise. Everything else is marked as carried over or not separately measured.
 
 ## Engine and patches
 
@@ -69,7 +69,7 @@ The override must be nested under `text_config`. The top-level form starts witho
 --speculative-config '{"method":"qwen4_exp_mtp","num_speculative_tokens":3,"max_model_len":524288,"moe_backend":"b12x","draft_sample_method":"probabilistic","draft_lm_head_quantization":"nvfp4"}'
 ```
 
-**Two settings.** `serve.sh` takes `DRAFTS=3` (default) or `DRAFTS=4`, and nothing else changes. The speed table in the README shows both. Use 4 only when nearly all output is JSON or another fixed format.
+**Two settings (12-08 config).** `serve-2026-12-08.sh` takes `DRAFTS=3` (default) or `DRAFTS=4`, and nothing else changes. The 12-23 `serve.sh` runs 3 drafts only, because its draft and sampling changes were only measured at 3. The speed table in the README shows both. Use 4 only when nearly all output is JSON or another fixed format.
 
 | | 3 drafts | 4 drafts |
 |---|---|---|
